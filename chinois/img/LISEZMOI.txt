@@ -1,0 +1,8 @@
+Images personnelles pour l'appli.
+
+Mascotte Briar : briar.jpg
+  Pour la changer, remplace ce fichier par une autre image
+  (carrée de préférence) en gardant exactement le nom briar.jpg.
+  Si le fichier n'existe pas, la mascotte s'affiche en emoji 🧛‍♀️.
+
+L'image reste sur ton ordinateur : l'appli n'est pas publiée.

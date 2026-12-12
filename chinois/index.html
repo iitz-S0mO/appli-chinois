@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- Appli installable sur téléphone -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0f1420" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Chinois" />
+  <!-- nécessaire pour que la voix en ligne (Google) accepte de répondre -->
+  <meta name="referrer" content="no-referrer" />
+  <title>学习 · Chinois</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;700&family=Noto+Serif+SC:wght@400;700&family=Ma+Shan+Zheng&family=Long+Cang&family=ZCOOL+KuaiLe&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="encre">
+
+  <!-- En-tête : mascotte, série de jours, pièces -->
+  <header class="topbar">
+    <div class="hello">
+      <span class="mascot" id="mascot">🐼</span>
+      <div>
+        <div class="hello-title">加油 ! <span class="muted">Jiāyóu</span></div>
+        <div class="streak" id="streak">🔥 0 jour</div>
+      </div>
+    </div>
+    <div class="top-right">
+      <button class="icon-btn" id="sfx-btn" title="Effets sonores">🔔</button>
+      <div class="coins" id="coins" title="Tes pièces">
+        <span class="coin-icon">¥</span><span id="coin-count">0</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="page active" id="page-exercices"></section>
+    <section class="page" id="page-symboles"></section>
+    <section class="page" id="page-shop"></section>
+  </main>
+
+  <!-- Barre d'onglets -->
+  <nav class="tabbar">
+    <span class="tab-indicator"></span>
+    <button class="tab active" data-page="exercices">
+      <svg viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14.5"/><path d="M4 19.5A1.5 1.5 0 0 0 5.5 21H20"/><path d="M9 8h6M9 12h6"/></svg>
+      Exercices
+    </button>
+    <button class="tab" data-page="symboles">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8h10M12 8v9M8 13h8"/></svg>
+      Symboles
+    </button>
+    <button class="tab" data-page="shop">
+      <svg viewBox="0 0 24 24"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+      Shop
+    </button>
+  </nav>
+
+  <!-- Fenêtre de détail d'un caractère -->
+  <div class="modal-overlay" id="modal">
+    <div class="modal" id="modal-body"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="data.js"></script>
+  <script src="dialogues.js"></script>
+  <script src="lessons.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // Mode hors connexion (sw.js)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+  </script>
+</body>
+</html>
