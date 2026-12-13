@@ -793,3 +793,107 @@ main {
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* =====================================================
+   Conversations orales
+   ===================================================== */
+.oral-note { font-size: 13px; color: var(--muted); margin: -4px 0 10px; }
+.oral-bubble .oral-mask { display: none; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.hide-text .oral-bubble:not(.revealed) .oral-mask { display: flex; }
+.hide-text .oral-bubble:not(.revealed) .oral-text { display: none; }
+.oral-side { display: flex; flex-direction: column; align-self: center; }
+.wave { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
+.wave i { width: 3px; height: 100%; border-radius: 2px; background: var(--accent); animation: wave 1s ease-in-out infinite; }
+.wave i:nth-child(2) { animation-delay: 0.15s; }
+.wave i:nth-child(3) { animation-delay: 0.3s; }
+.wave i:nth-child(4) { animation-delay: 0.45s; }
+.wave i:nth-child(5) { animation-delay: 0.6s; }
+@keyframes wave { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
+.oral-said { font-size: 12px; color: var(--muted); margin-top: 6px; border-top: 1px dashed var(--border); padding-top: 4px; }
+
+.oral-turn { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.mic-btn {
+  width: 84px; height: 84px; border-radius: 50%; border: none; cursor: pointer;
+  background: var(--accent); color: var(--accent-text); font-size: 36px;
+  box-shadow: 0 6px 22px var(--glow, rgba(0,0,0,0.3));
+  transition: transform 0.15s ease;
+}
+.mic-btn:active { transform: scale(0.94); }
+.mic-btn[hidden] { display: none; }
+.mic-btn.listening { background: var(--bad); color: #fff; animation: micPulse 1.2s ease-out infinite; }
+@keyframes micPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 60%, transparent); }
+  100% { box-shadow: 0 0 0 22px transparent; }
+}
+.mic-status { font-size: 13px; color: var(--muted); }
+.oral-heard { font-size: 20px; min-height: 0; }
+.oral-heard:empty, .oral-fb:empty { display: none; }
+.oral-fb { font-size: 14px; font-weight: 600; }
+.oral-fb.good { color: var(--good); }
+.oral-fb.bad { color: var(--bad); }
+.oral-fb .price { margin-left: 6px; }
+.oral-extra { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.oral-extra:empty { display: none; }
+.oral-hint {
+  padding: 10px 14px; border-radius: 12px; font-size: 14px; text-align: left;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border-left: 4px solid var(--accent);
+}
+.oral-answer {
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+  padding: 10px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border);
+}
+.oral-answer-row { display: flex; align-items: center; justify-content: space-between; }
+.oral-answer .zh { font-size: 22px; }
+.oral-answer b { color: var(--accent); font-weight: 600; font-size: 14px; }
+.oral-answer span { font-size: 13px; color: var(--muted); }
+.oral-answer small { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.oral-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.oral-tools[hidden], .oral-type[hidden], .oral-links[hidden] { display: none; }
+.chip-btn {
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  padding: 7px 12px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.chip-btn:hover:not(:disabled) { border-color: var(--accent); }
+.chip-btn:disabled { opacity: 0.45; cursor: default; }
+.oral-type { display: flex; gap: 8px; width: 100%; }
+.oral-type input {
+  flex: 1; min-width: 0; padding: 10px 14px; border-radius: 12px; font: inherit; font-size: 16px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+}
+.oral-type input:focus { outline: none; border-color: var(--accent); }
+.oral-tip { font-size: 12px; color: var(--muted); }
+.oral-links { display: flex; flex-direction: column; gap: 4px; }
+.link-btn {
+  border: none; background: none; color: var(--muted); font: inherit; font-size: 12px;
+  text-decoration: underline; cursor: pointer; padding: 4px;
+}
+.oral-self { margin-top: 4px; }
+.speed-toggle { padding-left: 12px; }
+.speed-toggle b { color: var(--accent); margin-left: 2px; }
+
+/* =====================================================
+   Mini-histoires
+   ===================================================== */
+.st-passage {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 18px; padding: 14px 16px; margin-bottom: 14px;
+  animation: fadeIn 0.3s ease;
+}
+.st-passage.past { opacity: 0.6; }
+.st-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.st-line { display: flex; align-items: center; gap: 8px; padding: 6px 8px; margin: 0 -8px; border-radius: 10px; transition: background 0.2s ease; }
+.st-line.speaking { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.st-text { flex: 1; }
+.st-zh { font-size: 22px; line-height: 1.45; }
+.st-hint { font-size: 12px; color: var(--muted); text-align: center; margin: 4px 0 10px; }
+.st-question { animation: fadeIn 0.3s ease; }
+.st-qnum { font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.st-q-zh { display: flex; align-items: center; gap: 6px; }
+.st-q-zh .zh { font-size: 24px; }
+.st-q-fr { font-size: 15px; font-weight: 600; margin: 4px 0 12px; }
+.st-opt { font-size: 15px; font-weight: 600; }
+.choice.st-right { border-color: var(--good); background: color-mix(in srgb, var(--good) 18%, var(--surface)); }
+.st-tip { margin-top: 12px; }
+.hide-fr .st-passage .bubble-fr { display: none; }

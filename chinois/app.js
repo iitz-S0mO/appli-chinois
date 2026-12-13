@@ -9,6 +9,11 @@ const DEFAULT_STATE = {
   showFr: true,       // traduction visible dans les dialogues
   showPy: true,       // pinyin visible dans les dialogues
   dialogs: {},        // scènes terminées : { cafe: { perfect: true } }
+  oral: {},           // conversations orales terminées : { cafe: { perfect: true } }
+  oralText: false,
+  speechRate: 1,
+  stories: {},        // mini-histoires terminées
+  storyFr: false,     // traduction visible dans les mini-histoires      // vitesse des voix : 1, 0.75 ou 0.5    // afficher le texte chinois du personnage dans les conversations orales
   lessons: {},        // leçons terminées : { pronoms: { perfect: true } }
   streak: 0,
   lastDay: null,
@@ -223,11 +228,47 @@ if (hasTTS) {
 let currentAudio = null;
 let endCurrent = null; // termine la promesse de la prononciation en cours
 
+// Prononciations enregistrées avec l'appli (audio/*.mp3) : marchent sans voix chinoise installée
+const audioKey = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
+const hasAudioFile = (text) => typeof AUDIO_FILES !== 'undefined' && AUDIO_FILES.has(audioKey(text));
+
+// Les sons sont rangés en 16 paquets (audio/0.json … audio/f.json), chargés à la demande
+const audioPacks = {};
+const loadPack = (k) => (audioPacks[k] ||= fetch(`audio/${k}.json`).then((r) => r.json()).catch(() => { delete audioPacks[k]; return {}; }));
+
+// Un seul lecteur réutilisé : sur iPhone, il est « débloqué » au premier toucher,
+// ce qui permet ensuite de lancer un son même après un chargement.
+const audioEl = new Audio();
+const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+document.addEventListener('pointerdown', function unlock() {
+  document.removeEventListener('pointerdown', unlock, true);
+  if (audioEl.src) return;
+  audioEl.src = SILENCE;
+  audioEl.play().catch(() => {});
+}, true);
+
+function speakFile(text, done) {
+  const key = audioKey(text);
+  const token = (speakFile.token = {});
+  loadPack(key[0]).then((pack) => {
+    if (speakFile.token !== token || !endCurrent) return; // une autre prononciation a pris la place
+    if (!pack[key]) { speakOnline(text, done); return; }
+    currentAudio = audioEl;
+    audioEl.src = 'data:audio/mpeg;base64,' + pack[key];
+    audioEl.playbackRate = state.speechRate || 1;
+    audioEl.defaultPlaybackRate = state.speechRate || 1;
+    currentAudio.onended = done;
+    currentAudio.onerror = done;
+    currentAudio.play().catch(() => { toast('Touche 🔊 pour écouter'); done(); });
+  });
+}
+
 function speakOnline(text, done) {
   const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=zh-CN&ttsspeed=0.6&q=' + encodeURIComponent(text);
   currentAudio = new Audio(url);
   currentAudio.onended = done;
   currentAudio.onerror = done;
+  currentAudio.playbackRate = state.speechRate || 1;
   currentAudio.play().catch(() => { toast('Son indisponible : vérifie ta connexion internet'); done(); });
 }
 
@@ -240,13 +281,13 @@ function speak(text) {
     let finished = false;
     const done = () => { if (!finished) { finished = true; endCurrent = null; resolve(); } };
     endCurrent = done;
-    setTimeout(done, 8000);
+    setTimeout(done, 8000 / (state.speechRate || 1));
     if (!zhVoice) findZhVoice();
-    if (!zhVoice) { speakOnline(text, done); return; }
+    if (!zhVoice) { if (hasAudioFile(text)) speakFile(text, done); else speakOnline(text, done); return; }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = zhVoice.lang;
     u.voice = zhVoice;
-    u.rate = 0.8;
+    u.rate = 0.8 * (state.speechRate || 1);
     u.onend = done;
     u.onerror = done;
     speechSynthesis.speak(u);
@@ -453,12 +494,12 @@ function runQuiz(page, questions, { onAnswer, onQuit, onFinish }) {
 }
 
 // Décomposition d'un mot : chaque caractère avec son sens + comment le mot est construit
-const CHAR_DICT = Object.fromEntries([...LESSON_CHARS, ...DIALOGUE_CHARS, ...EXTRA_CHARS, ...CHARS].map((c) => [c.h, c]));
+const CHAR_DICT = Object.fromEntries([...STORY_CHARS, ...ORAL_CHARS, ...LESSON_CHARS, ...DIALOGUE_CHARS, ...EXTRA_CHARS, ...CHARS].map((c) => [c.h, c]));
 
 // =====================================================
 //  Caractères cliquables dans les scènes
 // =====================================================
-const WORD_DICT = Object.fromEntries([...LESSON_WORDS, ...DIALOGUE_WORDS].map((w) => [w.h, w]));
+const WORD_DICT = Object.fromEntries([...STORY_WORDS, ...ORAL_WORDS, ...LESSON_WORDS, ...DIALOGUE_WORDS].map((w) => [w.h, w]));
 const MAX_WORD = Math.max(...Object.keys(WORD_DICT).map((h) => h.length));
 
 // Découpe une phrase en mots : on prend toujours le mot connu le plus long
@@ -719,6 +760,43 @@ function renderExercices() {
       </div>
     </section>
 
+    <section class="category">
+      ${categoryHead('🎙️', 'Conversations orales', `Le personnage te parle en chinois, tu lui réponds à voix haute. ${ORAL_SCENES.filter((o) => state.oral[o.id]).length}/${ORAL_SCENES.length} terminées`)}
+      ${hasSR ? '' : '<p class="oral-note">ℹ️ Ce navigateur ne sait pas reconnaître la voix : tu pourras dicter ta réponse avec le micro du clavier, l’écrire (caractères ou pinyin) ou t’évaluer toi-même.</p>'}
+      <div class="scene-list">
+        ${ORAL_SCENES.map((o) => {
+          const best = state.oral[o.id];
+          return `
+            <button class="scene-card" data-oral="${o.id}">
+              <span class="scene-emoji">${o.emoji}</span>
+              <span class="scene-main">
+                <b>${esc(o.title)}</b>
+                <small>${esc(o.desc)}</small>
+              </span>
+              <span class="scene-badge ${best ? 'done' : ''}">${best ? (best.perfect ? '⭐' : '✓') : '🎤'}</span>
+            </button>`;
+        }).join('')}
+      </div>
+    </section>
+
+    <section class="category">
+      ${categoryHead('📖', 'Mini-histoires', `Lis ou écoute une petite histoire, puis réponds aux questions. ${STORIES.filter((s) => state.stories[s.id]).length}/${STORIES.length} terminées`)}
+      <div class="scene-list">
+        ${STORIES.map((s) => {
+          const best = state.stories[s.id];
+          return `
+            <button class="scene-card" data-story="${s.id}">
+              <span class="scene-emoji">${s.emoji}</span>
+              <span class="scene-main">
+                <b>${esc(s.title)}</b>
+                <small>${esc(s.desc)}</small>
+              </span>
+              <span class="scene-badge ${best ? 'done' : ''}">${best ? (best.perfect ? '⭐' : '✓') : '▶'}</span>
+            </button>`;
+        }).join('')}
+      </div>
+    </section>
+
     <h2 class="section-title">Ta progression</h2>
     <div class="stats">
       <div class="stat"><b>${answered}</b><span>réponses</span></div>
@@ -727,6 +805,8 @@ function renderExercices() {
     </div>`;
   page.querySelectorAll('.mode-card').forEach((c) => (c.onclick = () => startExercise(c.dataset.mode)));
   page.querySelectorAll('[data-scene]').forEach((c) => (c.onclick = () => startDialogue(DIALOGUES.find((d) => d.id === c.dataset.scene))));
+  page.querySelectorAll('[data-story]').forEach((c) => (c.onclick = () => startStory(STORIES.find((s) => s.id === c.dataset.story))));
+  page.querySelectorAll('[data-oral]').forEach((c) => (c.onclick = () => startOral(ORAL_SCENES.find((o) => o.id === c.dataset.oral))));
   page.querySelectorAll('[data-lesson]').forEach((c) => (c.onclick = () => startLesson(LESSONS.find((l) => l.id === c.dataset.lesson))));
 }
 
@@ -976,6 +1056,751 @@ function startDialogue(d) {
   }
 
   step();
+}
+
+// =====================================================
+//  Conversations orales : le personnage parle, tu réponds au micro
+// =====================================================
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+const hasSR = !!SpeechRec;
+let srBroken = false; // micro refusé ou service indisponible : on passe au clavier
+
+// Dans l'aperçu Claude, le micro du navigateur est bloqué : on passe par la dictée de Claude
+let dict = null;
+let dictBroken = false;
+let dictHandler = null; // le tour de parole en cours reçoit les événements ici
+if (window.claude && typeof window.claude.use === 'function') {
+  window.claude.use('dictation').then((d) => {
+    if (!d) return;
+    dict = d;
+    d.onPartial((e) => dictHandler && dictHandler('partial', e));
+    d.onFinal((e) => dictHandler && dictHandler('final', e));
+    d.onState((e) => dictHandler && dictHandler('state', e));
+    // si un tour attend déjà sans micro, on le réaffiche avec le micro
+    const mic = document.getElementById('ol-mic');
+    if (mic && mic.hidden && typeof refreshTurn === 'function') refreshTurn();
+  }).catch(() => {});
+}
+let refreshTurn = null;
+
+// ---------- Comparaison souple de ta réponse avec les réponses attendues ----------
+const toneless = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const ZH_DIGITS = '零一二三四五六七八九';
+
+// 25 → 二十五, 550 → 五百五十, 808 → 八百零八
+function numToZh(n) {
+  if (n < 10) return ZH_DIGITS[n];
+  if (n >= 10000) return String(n).split('').map((d) => ZH_DIGITS[d]).join('');
+  const units = ['千', '百', '十', ''];
+  const digits = String(n).padStart(4, '0').split('').map(Number);
+  let out = '';
+  let zero = false;
+  digits.forEach((d, i) => {
+    if (d === 0) { if (out) zero = true; return; }
+    if (zero) { out += '零'; zero = false; }
+    out += ZH_DIGITS[d] + units[i];
+  });
+  return out.replace(/^一十/, '十');
+}
+
+// Une phrase reconnue peut contenir des chiffres : on essaie « nombre » et « chiffre par chiffre »
+function numberVariants(text) {
+  if (!/\d/.test(text)) return [text];
+  return [
+    text.replace(/\d+/g, (m) => numToZh(Number(m))),
+    text.replace(/\d/g, (d) => ZH_DIGITS[d]),
+  ];
+}
+
+const cleanText = (s) => s.toLowerCase().replace(/[\s\p{P}\p{S}…]/gu, '');
+
+// Chaque caractère devient sa syllabe sans ton (他 / 她 / 它 se valent), les mots latins restent entiers
+function toKeys(text) {
+  const keys = [];
+  const re = /[a-z0-9]+|./gu;
+  for (const [tok] of cleanText(text).matchAll(re)) {
+    if (/^[a-z0-9]+$/.test(tok)) { keys.push(tok); continue; }
+    const c = CHAR_DICT[tok];
+    keys.push(c && c.p ? toneless(c.p.split(/[\s,;/]/)[0]) : tok);
+  }
+  return keys;
+}
+
+function levenshtein(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return row[b.length];
+}
+const similarity = (a, b) => (a.length || b.length ? 1 - levenshtein(a, b) / Math.max(a.length, b.length) : 1);
+
+// Compare deux suites ; si la réponse attendue contient *, le milieu est libre (ex. ton prénom)
+function matchScore(heard, expected, isWild) {
+  if (!isWild) return similarity(heard, expected[0]);
+  const [pre, post] = expected;
+  const free = heard.length - pre.length - post.length;
+  if (free < 1) return similarity(heard, [...pre, ...post]) * 0.8;
+  return similarity([...heard.slice(0, pre.length), ...heard.slice(heard.length - post.length)], [...pre, ...post]);
+}
+
+const isLatin = (s) => /[a-z]/i.test(s) && !/[一-鿿]/.test(s);
+
+// Renvoie la meilleure correspondance parmi les réponses acceptées
+function scoreAnswer(candidates, answers) {
+  let best = { score: 0, answer: answers[0], heard: candidates[0] || '' };
+  for (const raw of candidates) {
+    const latin = isLatin(raw);
+    for (const text of latin ? [raw] : numberVariants(raw)) {
+      for (const ans of answers) {
+        const isWild = ans.h.includes('*');
+        let score;
+        if (latin) {
+          // réponse tapée en pinyin : on compare lettre par lettre, sans les tons
+          const letters = (s) => [...toneless(s).replace(/[^a-z]/g, '')];
+          const [pre, post = ''] = ans.p.split('…');
+          score = matchScore(letters(text), isWild ? [letters(pre), letters(post)] : [letters(ans.p)], isWild);
+        } else {
+          const [pre, post = ''] = ans.h.split('*');
+          score = matchScore(toKeys(text), isWild ? [toKeys(pre), toKeys(post)] : [toKeys(ans.h)], isWild);
+        }
+        if (score > best.score) best = { score, answer: ans, heard: raw };
+      }
+    }
+  }
+  return best;
+}
+
+const ORAL_PERFECT = 0.85; // au-dessus : parfait
+const ORAL_OK = 0.6;       // au-dessus : accepté (petites erreurs tolérées)
+
+const speedLabel = () => ({ 1: '1×', 0.75: '0,75×', 0.5: '0,5×' }[state.speechRate] || '1×');
+
+// ---------- Lecteur de conversation orale ----------
+function startOral(d) {
+  dismissCheer();
+  const page = $('#page-exercices');
+  const total = d.lines.filter((l) => l.who === 'me').length;
+  let idx = 0;
+  let turnsDone = 0;
+  let firstTry = 0;
+  let earned = 0;
+  let rec = null;
+
+  const stopListening = () => { if (dict && dict.active()) dict.stop().catch(() => {}); if (rec) { rec.onend = rec.onresult = rec.onerror = null; try { rec.abort(); } catch (e) {} rec = null; } };
+  const stopSpeaking = () => {
+    if (endCurrent) endCurrent();
+    if (currentAudio) currentAudio.pause();
+    if (hasTTS) speechSynthesis.cancel();
+  };
+
+  page.innerHTML = `
+    <div class="quiz-head">
+      <button class="icon-btn" id="ol-quit" aria-label="Quitter">✕</button>
+      <div class="progress"><div id="ol-progress" style="width:0%"></div></div>
+    </div>
+    <div class="scene-title">
+      <span>${d.emoji}</span>
+      <div><b>${esc(d.title)} · à l’oral</b><small>avec ${d.who.emoji} ${esc(d.who.name)}</small></div>
+    </div>
+    <div class="show-toggles">
+      <span>Afficher :</span>
+      <button class="show-toggle" id="ol-txt" aria-pressed="${state.oralText}"><span class="check"></span>Texte</button>
+      <button class="show-toggle" id="ol-py" aria-pressed="${state.showPy}"><span class="check"></span>Pinyin</button>
+      <button class="show-toggle" id="ol-fr" aria-pressed="${state.showFr}"><span class="check"></span>Français</button>
+      <button class="show-toggle speed-toggle" id="ol-speed" aria-pressed="${state.speechRate < 1}">🐢 Vitesse <b>${speedLabel()}</b></button>
+    </div>
+    <div id="ol-body" class="${state.oralText ? '' : 'hide-text'} ${state.showPy ? '' : 'hide-py'} ${state.showFr ? '' : 'hide-fr'}">
+      <div class="chat" id="chat"></div>
+      <div id="ol-actions"></div>
+    </div>`;
+
+  const chat = $('#chat');
+  const actions = $('#ol-actions');
+  const body = $('#ol-body');
+  $('#ol-quit').onclick = () => { stopListening(); stopSpeaking(); RENDER.exercices(); };
+
+  const setupToggle = (btnId, key, cls) => {
+    $(btnId).onclick = (e) => {
+      state[key] = !state[key];
+      save();
+      e.currentTarget.setAttribute('aria-pressed', state[key]);
+      body.classList.toggle(cls, !state[key]);
+    };
+  };
+  setupToggle('#ol-txt', 'oralText', 'hide-text');
+  $('#ol-speed').onclick = (e) => {
+    const rates = [1, 0.75, 0.5];
+    state.speechRate = rates[(rates.indexOf(state.speechRate) + 1) % rates.length];
+    save();
+    e.currentTarget.setAttribute('aria-pressed', state.speechRate < 1);
+    $('b', e.currentTarget).textContent = speedLabel();
+    const last = lastPartnerLine();
+    if (last) speak(last.h); // on réécoute tout de suite à la nouvelle vitesse
+  };
+  setupToggle('#ol-py', 'showPy', 'hide-py');
+  setupToggle('#ol-fr', 'showFr', 'hide-fr');
+
+  const scrollDown = () => setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 30);
+
+  // Réplique du personnage : on l'entend, le texte reste caché tant que tu ne le demandes pas
+  function partnerBubble(line) {
+    chat.insertAdjacentHTML('beforeend', `
+      <div class="msg msg-a">
+        <span class="msg-avatar">${d.who.emoji}</span>
+        <div class="bubble oral-bubble">
+          <div class="oral-mask"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span> Écoute bien…</div>
+          <div class="oral-text">
+            <div class="zh bubble-zh">${tappableZh(line.h)}</div>
+            <div class="bubble-py">${esc(line.p)}</div>
+            <div class="bubble-fr">${esc(line.m)}</div>
+          </div>
+        </div>
+        <div class="oral-side">
+          <button class="say-btn" data-act="say" aria-label="Réécouter">🔊</button>
+          <button class="say-btn" data-act="see" aria-label="Voir le texte">👁</button>
+        </div>
+      </div>`);
+    const msg = chat.lastElementChild;
+    $('[data-act="say"]', msg).onclick = () => speak(line.h);
+    $('[data-act="see"]', msg).onclick = () => $('.oral-bubble', msg).classList.toggle('revealed');
+    scrollDown();
+    return speak(line.h);
+  }
+
+  function myBubble(line, heard) {
+    chat.insertAdjacentHTML('beforeend', `
+      <div class="msg msg-me">
+        <span class="msg-avatar">${mascotHTML(currentMascot())}</span>
+        <div class="bubble">
+          <div class="zh bubble-zh">${tappableZh(line.h)}</div>
+          ${line.p ? `<div class="bubble-py">${esc(line.p)}</div>` : ''}
+          <div class="bubble-fr">${esc(line.m)}</div>
+          ${heard ? `<div class="oral-said">🗣️ Tu as dit : <span class="zh">${esc(heard)}</span></div>` : ''}
+        </div>
+        <button class="say-btn" aria-label="Écouter">🔊</button>
+      </div>`);
+    const msg = chat.lastElementChild;
+    $('.say-btn', msg).onclick = () => speak(line.h);
+    scrollDown();
+    return speak(line.h);
+  }
+
+  const lastPartnerLine = () => d.lines.slice(0, idx).reverse().find((l) => l.who === 'a');
+
+  function step() {
+    if (!chat.isConnected) return;
+    $('#ol-progress').style.width = (turnsDone / total) * 100 + '%';
+    actions.innerHTML = '';
+    if (idx >= d.lines.length) return finish();
+    const line = d.lines[idx];
+
+    if (line.who === 'narr') {
+      chat.insertAdjacentHTML('beforeend', `<div class="narr">${esc(line.m)}</div>`);
+      scrollDown();
+      idx++;
+      actions.innerHTML = `<button class="btn full" id="ol-next">Continuer</button>`;
+      $('#ol-next').onclick = () => { dismissCheer(); step(); };
+      return;
+    }
+
+    if (line.who === 'a') {
+      const spoken = partnerBubble(line);
+      idx++;
+      if (d.lines[idx] && d.lines[idx].who === 'me') {
+        // on te laisse la parole une fois que le personnage a fini de parler
+        return spoken.then(() => setTimeout(() => { if (chat.isConnected) step(); }, 250));
+      }
+      actions.innerHTML = `<button class="btn full" id="ol-next">${idx >= d.lines.length ? 'Terminer' : 'Continuer'}</button>`;
+      $('#ol-next').onclick = () => { dismissCheer(); step(); };
+      return;
+    }
+
+    myTurn(line);
+  }
+
+  // ---------- À toi de parler ----------
+  function myTurn(line) {
+    let fails = 0;
+    let usedHint = false;
+    let sawAnswer = false;
+    const model = line.answers[0];
+    const useDict = () => !!dict && !dictBroken;
+    const micOk = () => useDict() || (hasSR && !srBroken);
+    refreshTurn = () => { if (actions.isConnected && $('#ol-mic', actions)) myTurn(line); };
+    const partner = lastPartnerLine();
+
+    actions.innerHTML = `
+      <div class="your-turn">🎙️ À toi de parler !</div>
+      <div class="oral-turn">
+        <button class="mic-btn" id="ol-mic" aria-label="Parler" ${micOk() ? '' : 'hidden'}>
+          <span class="mic-ico">🎤</span>
+        </button>
+        <div class="mic-status" id="ol-status">${micOk() ? 'Touche le micro, puis réponds en chinois' : 'Écris ou dicte ta réponse ci-dessous'}</div>
+        <div class="oral-heard zh" id="ol-heard"></div>
+        <div class="oral-fb" id="ol-fb"></div>
+        <div class="oral-extra" id="ol-extra"></div>
+        <div class="oral-tools">
+          ${partner ? '<button class="chip-btn" id="ol-replay">🔁 Réécouter</button>' : ''}
+          <button class="chip-btn" id="ol-hint">💡 Indice</button>
+          <button class="chip-btn" id="ol-show">👀 Réponse</button>
+        </div>
+        <form class="oral-type" id="ol-form" autocomplete="off">
+          <input id="ol-input" lang="zh-CN" placeholder="${micOk() ? '…ou écris ta réponse' : 'Ta réponse (汉字 ou pinyin)'}" />
+          <button class="btn" type="submit">OK</button>
+        </form>
+        ${micOk() ? '' : '<p class="oral-tip">Astuce : sur téléphone, ajoute le clavier chinois et touche son micro 🎤 pour dicter ta réponse.</p>'}
+        <div class="oral-links">
+          <button class="link-btn" id="ol-self">Je ne peux pas parler au micro : je m’évalue moi-même</button>
+          <button class="link-btn" id="ol-skip">Passer</button>
+        </div>
+      </div>`;
+    scrollDown();
+
+    const status = $('#ol-status');
+    const heardEl = $('#ol-heard');
+    const fb = $('#ol-fb');
+    const extra = $('#ol-extra');
+    const micBtn = $('#ol-mic');
+
+    const showHint = () => {
+      if (usedHint) return;
+      usedHint = true;
+      extra.insertAdjacentHTML('beforeend', `<div class="oral-hint">💡 ${esc(line.hint)}</div>`);
+      $('#ol-hint').disabled = true;
+      scrollDown();
+    };
+    const showAnswer = () => {
+      if (sawAnswer) return;
+      sawAnswer = true;
+      extra.insertAdjacentHTML('beforeend', `
+        <div class="oral-answer">
+          <div class="oral-answer-row">
+            <span class="zh">${tappableZh(model.h)}</span>
+            <button class="say-btn" aria-label="Écouter">🔊</button>
+          </div>
+          <b>${esc(model.p)}</b><span>${esc(model.m)}</span>
+          ${line.answers.length > 1 ? `<small>Aussi accepté : ${line.answers.slice(1).map((a) => esc(a.h.replace('*', '…'))).join(' · ')}</small>` : ''}
+        </div>`);
+      $('.oral-answer .say-btn', extra).onclick = () => speak(model.h);
+      $('#ol-show').disabled = true;
+      speak(model.h);
+      scrollDown();
+    };
+
+    if (partner) $('#ol-replay').onclick = () => { stopListening(); speak(partner.h); };
+    $('#ol-hint').onclick = showHint;
+    $('#ol-show').onclick = showAnswer;
+    $('#ol-skip').onclick = () => { stopListening(); succeed(model, '', 'skip'); };
+    $('#ol-self').onclick = selfCheck;
+    $('#ol-form').onsubmit = (e) => {
+      e.preventDefault();
+      const v = $('#ol-input').value.trim();
+      if (!v) return;
+      stopListening();
+      judge([v]);
+    };
+
+    // Résultat d'une tentative (une ou plusieurs transcriptions possibles)
+    function judge(candidates) {
+      const best = scoreAnswer(candidates, line.answers);
+      heardEl.textContent = best.heard ? `« ${best.heard} »` : '';
+      if (best.score >= ORAL_OK) {
+        const wild = best.answer.h.includes('*');
+        const shown = wild ? { h: best.heard, p: '', m: best.answer.m } : best.answer;
+        succeed(shown, wild ? '' : best.heard, best.score >= ORAL_PERFECT ? 'perfect' : 'ok');
+        return;
+      }
+      fails++;
+      shame();
+      playLose();
+      fb.className = 'oral-fb bad';
+      fb.innerHTML = fails === 1
+        ? '✗ Pas tout à fait… Réécoute et réessaie !'
+        : fails === 2 ? '✗ Toujours pas. Voici un indice :' : '✗ Regarde la réponse, écoute-la, puis répète-la.';
+      if (fails === 2) showHint();
+      if (fails >= 3) showAnswer();
+      scrollDown();
+    }
+
+    function succeed(shown, heard, how) {
+      stopListening();
+      dismissCheer();
+      turnsDone++;
+      let gain = 0;
+      if (how !== 'skip') {
+        celebrate(how === 'self' ? $('#ol-self-ok') || actions : micBtn && !micBtn.hidden ? micBtn : actions);
+        playWin(); mascotCheer();
+        if (how === 'self') gain = 1;
+        else if (!sawAnswer && fails === 0) { gain = usedHint ? 2 : 3; if (!usedHint) firstTry++; }
+        else if (!sawAnswer) gain = 1;
+      }
+      if (gain) { earned += gain; addCoins(gain); }
+      const msg = { perfect: '✓ Parfait !', ok: '✓ Compris ! Écoute la bonne prononciation :', self: '✓ Bravo !', skip: 'Voici ce qu’on pouvait répondre :' }[how];
+      actions.innerHTML = `<div class="oral-fb ${how === 'skip' ? '' : 'good'}">${msg}${gain ? ` <span class="price"><span class="coin-icon">¥</span>+${gain}</span>` : ''}</div>`;
+      idx++;
+      myBubble(shown, heard).then(() => setTimeout(() => { if (chat.isConnected) step(); }, 400));
+    }
+
+    // Sans micro : tu dis la phrase à voix haute et tu juges toi-même
+    function selfCheck() {
+      stopListening();
+      showHint();
+      $('.oral-tools', actions).hidden = true;
+      $('#ol-form').hidden = true;
+      $('.oral-links', actions).hidden = true;
+      if (micBtn) micBtn.hidden = true;
+      status.textContent = 'Dis ta réponse à voix haute, puis touche « Voir la réponse ».';
+      extra.insertAdjacentHTML('beforeend', '<button class="btn full" id="ol-reveal">👀 Voir la réponse</button>');
+      $('#ol-reveal').onclick = () => {
+        $('#ol-reveal').remove();
+        const wasSeen = sawAnswer;
+        showAnswer();
+        sawAnswer = wasSeen;
+        status.textContent = 'Tu avais bien dit ça ?';
+        extra.insertAdjacentHTML('beforeend', `
+          <div class="row oral-self">
+            <button class="btn rate-bad" id="ol-self-no">✗ Pas vraiment</button>
+            <button class="btn rate-good" id="ol-self-ok">✓ Oui !</button>
+          </div>`);
+        $('#ol-self-ok').onclick = () => succeed(model, '', 'self');
+        $('#ol-self-no').onclick = () => { playLose(); succeed(model, '', 'skip'); };
+        scrollDown();
+      };
+      scrollDown();
+    }
+
+    // ---------- Dictée de Claude (dans l'aperçu) ----------
+    function setupDictation() {
+      let text = '';
+      let silence = null;
+      let judging = false;
+      const stopAndJudge = async () => {
+        clearTimeout(silence);
+        if (judging) return;
+        judging = true;
+        try { await dict.stop(); } catch (e) {}
+        clearTimeout(silence);
+        micBtn.classList.remove('listening');
+        const said = text.trim();
+        text = '';
+        judging = false;
+        if (!actions.isConnected || !said) { if (!said) status.textContent = 'Je n’ai rien entendu. Touche le micro pour réessayer.'; return; }
+        status.textContent = 'Touche le micro pour réessayer';
+        judge([said]);
+      };
+      dictHandler = (kind, e) => {
+        if (!actions.isConnected || !$('#ol-mic', actions)) return;
+        if (kind === 'partial') {
+          if (e.text) heardEl.textContent = `« ${(text + e.text).trim()} »`;
+          clearTimeout(silence);
+        } else if (kind === 'final') {
+          text += e.text;
+          heardEl.textContent = `« ${text.trim()} »`;
+          clearTimeout(silence);
+          silence = setTimeout(stopAndJudge, 1300); // une petite pause = tu as fini ta phrase
+        } else if (kind === 'state') {
+          if (e.state === 'listening') { micBtn.classList.add('listening'); status.textContent = 'Je t’écoute… (touche encore quand tu as fini)'; }
+          if (e.state === 'idle') {
+            micBtn.classList.remove('listening');
+            if (['not_granted', 'unavailable'].includes(e.reason)) {
+              dictBroken = true; micBtn.hidden = true;
+              status.textContent = 'Micro indisponible ici. Écris ou dicte ta réponse, ou évalue-toi toi-même.';
+            } else if (e.reason === 'viewer_stopped' && text.trim()) stopAndJudge();
+          }
+        }
+      };
+      micBtn.onclick = () => {
+        if (dict.active()) { stopAndJudge(); return; }
+        stopSpeaking();
+        fb.className = 'oral-fb';
+        fb.textContent = '';
+        heardEl.textContent = '';
+        text = '';
+        dict.start({ language: 'zh' }).catch((err) => {
+          micBtn.classList.remove('listening');
+          const code = err && err.code;
+          if (code === 'not_granted' || code === 'unavailable') {
+            dictBroken = true; micBtn.hidden = true;
+            status.textContent = code === 'unavailable'
+              ? 'La dictée en chinois n’est pas disponible ici. Écris ta réponse ou évalue-toi toi-même.'
+              : 'Micro refusé. Tu peux l’autoriser dans le menu Permissions de la page, ou écrire ta réponse.';
+          } else if (code === 'dismissed') status.textContent = 'Touche le micro et accepte la demande pour parler.';
+          else if (code !== 'stopped') status.textContent = 'Le micro n’a pas démarré, réessaie dans un instant.';
+        });
+      };
+    }
+
+    // ---------- Reconnaissance vocale ----------
+    if (!micOk()) return;
+    if (useDict()) { setupDictation(); return; }
+    micBtn.onclick = () => {
+      if (rec) { rec.stop(); return; } // deuxième appui : on arrête d'écouter
+      stopSpeaking(); // pour que le micro n'entende pas la voix de l'appli
+      fb.className = 'oral-fb';
+      fb.textContent = '';
+      heardEl.textContent = '';
+      let gotFinal = false;
+      let failed = false;
+      rec = new SpeechRec();
+      rec.lang = 'zh-CN';
+      rec.interimResults = true;
+      rec.maxAlternatives = 5;
+      rec.continuous = false;
+      rec.onstart = () => { micBtn.classList.add('listening'); status.textContent = 'Je t’écoute… (touche encore pour arrêter)'; };
+      rec.onresult = (e) => {
+        const res = e.results[e.results.length - 1];
+        const texts = [...res].map((alt) => alt.transcript);
+        heardEl.textContent = `« ${texts[0]} »`;
+        if (res.isFinal) { gotFinal = true; rec = null; micBtn.classList.remove('listening'); status.textContent = 'Touche le micro pour réessayer'; judge(texts); }
+      };
+      rec.onerror = (e) => {
+        failed = true;
+        if (e.error === 'no-speech') status.textContent = 'Je n’ai rien entendu. Touche le micro et parle un peu plus fort.';
+        else if (e.error === 'aborted') return;
+        else if (e.error === 'network') status.textContent = 'La reconnaissance vocale a besoin d’internet. Écris ta réponse ou évalue-toi.';
+        else {
+          // micro refusé ou service indisponible (fréquent dans l'appli installée sur iPhone)
+          srBroken = true;
+          micBtn.hidden = true;
+          status.textContent = 'Micro indisponible ici. Écris ou dicte ta réponse, ou évalue-toi toi-même.';
+          $('#ol-input').placeholder = 'Ta réponse (汉字 ou pinyin)';
+        }
+      };
+      rec.onend = () => {
+        micBtn.classList.remove('listening');
+        rec = null;
+        if (!gotFinal && !failed) status.textContent = 'Je n’ai rien entendu. Touche le micro pour réessayer.';
+      };
+      try { rec.start(); } catch (e) { rec = null; srBroken = true; micBtn.hidden = true; status.textContent = 'Micro indisponible ici. Écris ou dicte ta réponse, ou évalue-toi toi-même.'; }
+    };
+  }
+
+  function finish() {
+    dictHandler = null;
+    const perfect = firstTry === total;
+    const bonus = 20 + (perfect ? 10 : 0);
+    earned += bonus;
+    addCoins(bonus);
+    const prev = state.oral[d.id];
+    state.oral[d.id] = { perfect: perfect || !!(prev && prev.perfect) };
+    save();
+    $('#ol-progress').style.width = '100%';
+    chat.insertAdjacentHTML('beforeend', `
+      <div class="scene-end">
+        <div class="result-emoji">${perfect ? '🏆' : '🎉'}</div>
+        <h2>Conversation terminée !</h2>
+        <p>${firstTry} / ${total} réponses réussies du premier coup, sans aide</p>
+        <div class="earned">+${earned} pièces</div>
+      </div>`);
+    actions.innerHTML = `
+      <button class="btn full" id="ol-retry">Rejouer la conversation</button>
+      <button class="btn ghost full" id="ol-back" style="margin-top:10px">Retour aux exercices</button>`;
+    $('#ol-retry').onclick = () => startOral(d);
+    $('#ol-back').onclick = () => RENDER.exercices();
+    scrollDown();
+  }
+
+  step();
+}
+
+// =====================================================
+//  Mini-histoires : lire / écouter un passage, puis répondre aux questions
+// =====================================================
+function startStory(story) {
+  dismissCheer();
+  const page = $('#page-exercices');
+  const total = story.parts.reduce((n, p) => n + p.questions.length, 0);
+  let partIdx = 0;
+  let qIdx = 0;
+  let done = 0;
+  let firstTry = 0;
+  let earned = 0;
+  let reading = 0; // pour arrêter une lecture en cours
+
+  page.innerHTML = `
+    <div class="quiz-head">
+      <button class="icon-btn" id="st-quit" aria-label="Quitter">✕</button>
+      <div class="progress"><div id="st-progress" style="width:0%"></div></div>
+    </div>
+    <div class="scene-title">
+      <span>${story.emoji}</span>
+      <div><b>${esc(story.title)}</b><small>Mini-histoire · ${story.parts.length} passages</small></div>
+    </div>
+    <div class="show-toggles">
+      <span>Afficher :</span>
+      <button class="show-toggle" id="st-py" aria-pressed="${state.showPy}"><span class="check"></span>Pinyin</button>
+      <button class="show-toggle" id="st-fr" aria-pressed="${state.storyFr}"><span class="check"></span>Traduction</button>
+      <button class="show-toggle speed-toggle" id="st-speed" aria-pressed="${state.speechRate < 1}">🐢 Vitesse <b>${speedLabel()}</b></button>
+    </div>
+    <div id="st-body" class="${state.showPy ? '' : 'hide-py'} ${state.storyFr ? '' : 'hide-fr'}">
+      <div id="st-passages"></div>
+      <div id="st-actions"></div>
+    </div>`;
+
+  const body = $('#st-body');
+  const passages = $('#st-passages');
+  const actions = $('#st-actions');
+  const stopReading = () => { reading++; if (endCurrent) endCurrent(); if (currentAudio) currentAudio.pause(); if (hasTTS) speechSynthesis.cancel(); };
+  $('#st-quit').onclick = () => { stopReading(); RENDER.exercices(); };
+  $('#st-py').onclick = (e) => {
+    state.showPy = !state.showPy; save();
+    e.currentTarget.setAttribute('aria-pressed', state.showPy);
+    body.classList.toggle('hide-py', !state.showPy);
+  };
+  $('#st-fr').onclick = (e) => {
+    state.storyFr = !state.storyFr; save();
+    e.currentTarget.setAttribute('aria-pressed', state.storyFr);
+    body.classList.toggle('hide-fr', !state.storyFr);
+  };
+  $('#st-speed').onclick = (e) => {
+    const rates = [1, 0.75, 0.5];
+    state.speechRate = rates[(rates.indexOf(state.speechRate) + 1) % rates.length];
+    save();
+    e.currentTarget.setAttribute('aria-pressed', state.speechRate < 1);
+    $('b', e.currentTarget).textContent = speedLabel();
+  };
+
+  const scrollTo = (el) => setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+
+  // Lit les phrases l'une après l'autre en surlignant celle qu'on entend
+  async function readAll(card, lines, my = ++reading) {
+    const rows = card.querySelectorAll('.st-line');
+    for (let i = 0; i < lines.length; i++) {
+      if (my !== reading || !card.isConnected) break;
+      rows.forEach((r, k) => r.classList.toggle('speaking', k === i));
+      await speak(lines[i].h);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    rows.forEach((r) => r.classList.remove('speaking'));
+  }
+
+  function showPart() {
+    const part = story.parts[partIdx];
+    passages.querySelectorAll('.st-passage').forEach((p) => p.classList.add('past'));
+    passages.insertAdjacentHTML('beforeend', `
+      <div class="st-passage">
+        <div class="st-head">
+          <span>Passage ${partIdx + 1} / ${story.parts.length}</span>
+          <button class="chip-btn" data-act="read">🔊 Écouter le passage</button>
+        </div>
+        ${part.lines.map((l, i) => `
+          <div class="st-line" data-i="${i}">
+            <div class="st-text">
+              <div class="zh st-zh">${tappableZh(l.h)}</div>
+              <div class="bubble-py">${esc(l.p)}</div>
+              <div class="bubble-fr">${esc(l.m)}</div>
+            </div>
+            <button class="say-btn" aria-label="Écouter">🔊</button>
+          </div>`).join('')}
+      </div>`);
+    const card = passages.lastElementChild;
+    card.querySelectorAll('.st-line').forEach((row) => {
+      $('.say-btn', row).onclick = () => { reading++; speak(part.lines[Number(row.dataset.i)].h); };
+    });
+    $('[data-act="read"]', card).onclick = () => readAll(card, part.lines);
+    qIdx = 0;
+    actions.innerHTML = `
+      <p class="st-hint">Lis (ou écoute) le passage. Touche un caractère pour voir son sens.</p>
+      <button class="btn full" id="st-go">J’ai compris, aux questions ! ▶</button>`;
+    $('#st-go').onclick = () => { dismissCheer(); showQuestion(); };
+    scrollTo(card);
+  }
+
+  function showQuestion() {
+    const part = story.parts[partIdx];
+    const q = part.questions[qIdx];
+    let mistakes = 0;
+    const opts = shuffle(q.opts.map((o, i) => ({ text: o[0], why: o[1], ok: i === 0 })));
+    actions.innerHTML = `
+      <div class="st-question">
+        <div class="st-qnum">Question ${qIdx + 1} / ${part.questions.length}</div>
+        <div class="st-q-zh">
+          <span class="zh">${tappableZh(q.qh)}</span>
+          <button class="say-btn" aria-label="Écouter la question">🔊</button>
+        </div>
+        <div class="bubble-py">${esc(q.qp)}</div>
+        <div class="st-q-fr">${esc(q.q)}</div>
+        <div class="choices">
+          ${opts.map((o, i) => `<button class="choice" data-i="${i}"><span class="st-opt">${esc(o.text)}</span></button>`).join('')}
+        </div>
+      </div>`;
+    $('.st-q-zh .say-btn', actions).onclick = () => speak(q.qh);
+    speak(q.qh);
+    scrollTo(actions);
+
+    actions.querySelectorAll('.choice').forEach((btn) => (btn.onclick = () => {
+      dismissCheer();
+      const o = opts[Number(btn.dataset.i)];
+      if (!o.ok) {
+        mistakes++;
+        btn.disabled = true;
+        btn.classList.add('wrong');
+        btn.insertAdjacentHTML('beforeend', `<span class="choice-why">✗ ${esc(o.why || 'Ce n’est pas ça. Relis le passage !')}</span>`);
+        shame(); playLose();
+        return;
+      }
+      celebrate(btn); playWin(); mascotCheer();
+      done++;
+      state.stats.answered++;
+      if (mistakes === 0) { firstTry++; state.stats.correct++; earned += 3; addCoins(3); } else save();
+      $('#st-progress').style.width = (done / total) * 100 + '%';
+      actions.querySelectorAll('.choice').forEach((b) => (b.disabled = true));
+      btn.classList.add('st-right');
+      const last = qIdx === part.questions.length - 1;
+      const lastPart = partIdx === story.parts.length - 1;
+      $('.st-question', actions).insertAdjacentHTML('beforeend', `
+        <div class="oral-hint st-tip">💡 ${esc(q.tip)}</div>
+        <button class="btn full" id="st-next" style="margin-top:12px">${!last ? 'Question suivante ▶' : lastPart ? 'Terminer l’histoire 🏁' : 'Passage suivant ▶'}</button>`);
+      $('#st-next').onclick = () => {
+        dismissCheer();
+        if (!last) { qIdx++; showQuestion(); }
+        else if (!lastPart) { partIdx++; showPart(); }
+        else finish();
+      };
+    }));
+  }
+
+  function finish() {
+    const perfect = firstTry === total;
+    const bonus = 20 + (perfect ? 10 : 0);
+    earned += bonus;
+    addCoins(bonus);
+    const prev = state.stories[story.id];
+    state.stories[story.id] = { perfect: perfect || !!(prev && prev.perfect) };
+    save();
+    $('#st-progress').style.width = '100%';
+    actions.innerHTML = `
+      <div class="scene-end">
+        <div class="result-emoji">${perfect ? '🏆' : '📖'}</div>
+        <h2>Histoire terminée !</h2>
+        <p>${firstTry} / ${total} questions réussies du premier coup</p>
+        <div class="earned">+${earned} pièces</div>
+      </div>
+      <button class="btn full" id="st-full">🔊 Réécouter toute l’histoire</button>
+      <button class="btn ghost full" id="st-retry" style="margin-top:10px">Rejouer</button>
+      <button class="btn ghost full" id="st-back" style="margin-top:10px">Retour aux exercices</button>`;
+    passages.querySelectorAll('.st-passage').forEach((p) => p.classList.remove('past'));
+    $('#st-full').onclick = async () => {
+      const my = ++reading;
+      for (const card of passages.querySelectorAll('.st-passage')) {
+        if (my !== reading) return;
+        const i = [...passages.children].indexOf(card);
+        await readAll(card, story.parts[i].lines, my);
+      }
+    };
+    $('#st-retry').onclick = () => { stopReading(); startStory(story); };
+    $('#st-back').onclick = () => { stopReading(); RENDER.exercices(); };
+    scrollTo(actions);
+  }
+
+  showPart();
 }
 
 // =====================================================

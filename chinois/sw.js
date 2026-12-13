@@ -1,7 +1,7 @@
 // Service worker : garde les fichiers de l'appli sur le téléphone
 // pour qu'elle s'ouvre vite et fonctionne sans connexion.
 // À chaque nouvelle version de l'appli, change le numéro ci-dessous.
-const CACHE = 'chinois-v1';
+const CACHE = 'chinois-v4';
 
 const APP_FILES = [
   './',
@@ -10,6 +10,9 @@ const APP_FILES = [
   'app.js',
   'data.js',
   'dialogues.js',
+  'oral.js',
+  'stories.js',
+  'audio.js',
   'lessons.js',
   'manifest.json',
   'img/briar.jpg',
